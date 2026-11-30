@@ -89,3 +89,26 @@ def test_no_ratings_before_any_week_leaves_the_prior():
     names = ["espn_fpi", "epa_adj"]
     assert np.allclose(prequential.weights(store, sched, names),
                        live.prior_weights(names))
+
+
+@pytest.mark.parametrize("kind", ["memory", "sqlite"])
+def test_week_scores_survive_a_restart(kind, tmp_path, monkeypatch):
+    from winspool import recommend
+    from winspool.store import SqliteStore
+    sched = schedule()
+    store = InMemoryStore({}) if kind == "memory" else SqliteStore(tmp_path / "l.db")
+    seed_ratings(store)
+    names = ["espn_fpi", "epa_adj", "covers"]
+    first = prequential.loglik(store, sched, names)
+    assert len(store.get_week_scores()) == 2
+
+    # A restart empties the process cache. The saved scores must be enough.
+    prequential._WEEK_CACHE.clear()
+    def boom(*a, **k):
+        raise AssertionError("rebuilt a week that the store already holds")
+    monkeypatch.setattr(recommend, "_assemble_sources", boom)
+    assert np.allclose(prequential.loglik(store, sched, names), first)
+    # A past view reads the saved scores too.
+    prequential._WEEK_CACHE.clear()
+    view = gameprobs.AsOfStore(store, ts("2026-09-22T12:00:00"))
+    assert np.allclose(prequential.loglik(view, sched, names), first)

@@ -76,6 +76,12 @@ class AsOfStore:
                 best[r["source"]] = r
         return best
 
+    def get_week_scores(self) -> dict:
+        # Saved week scores depend only on rows from before each week, so a
+        # past view can read them. The view is read-only and never saves.
+        get = getattr(self._store, "get_week_scores", None)
+        return get() if get is not None else {}
+
     def all_ratings(self) -> list[dict]:
         return [r for r in self._store.all_ratings()
                 if float(r["fetched_at"]) <= self.as_of]

@@ -9,6 +9,8 @@ This module scores each week with the ratings that the store held before the
 first kickoff of that week. The `ratings` table is append-only with
 `fetched_at`, so `gameprobs.AsOfStore` gives that view.
 """
+import hashlib
+
 import numpy as np
 import pandas as pd
 
@@ -19,10 +21,27 @@ from .ratings import to_common_scale
 # first kickoff.
 LEAD_S = 3600
 
-# Week scores never change after the week is played, so the process keeps them.
-# The key includes the ids of the rating rows, so a new row makes a new key.
+# Week scores never change after the week is played, so the process keeps them
+# and the store keeps them (`week_scores`) through a restart. The key includes
+# the ids of the rating rows, so a new row makes a new key.
 _WEEK_CACHE: dict = {}
 _WEEK_CACHE_MAX = 256
+
+
+def _stored(store) -> dict:
+    """The saved week scores, or {} for a store that cannot save them."""
+    get = getattr(store, "get_week_scores", None)
+    return get() if get is not None else {}
+
+
+def _save(store, digest: str, out) -> None:
+    get = getattr(store, "get_week_scores", None)
+    put = getattr(store, "put_week_scores", None)
+    if get is None or put is None:
+        return
+    doc = get()
+    doc[digest] = out
+    put(doc)
 
 
 def week_cutoffs(sched_df: pd.DataFrame) -> dict[int, float]:
@@ -58,6 +77,11 @@ def week_loglik(store, sched_df: pd.DataFrame, week: int, as_of: float):
            tuple(int(x) for x in gh), tuple(int(x) for x in ga), tuple(bool(x) for x in gw))
     if key in _WEEK_CACHE:
         return _WEEK_CACHE[key]
+    digest = hashlib.sha256(repr(key).encode()).hexdigest()[:32]
+    saved = _stored(store)
+    if digest in saved:
+        _WEEK_CACHE[key] = saved[digest]
+        return saved[digest]
     then = schedule_as_of(sched_df, as_of)
     played, remaining = _live.split_schedule(then)
     rh, ra = _live.remaining_matchups(remaining)
@@ -72,6 +96,7 @@ def week_loglik(store, sched_df: pd.DataFrame, week: int, as_of: float):
     if len(_WEEK_CACHE) >= _WEEK_CACHE_MAX:
         _WEEK_CACHE.pop(next(iter(_WEEK_CACHE)))
     _WEEK_CACHE[key] = out
+    _save(store, digest, out)
     return out
 
 
