@@ -23,5 +23,5 @@
     "noFallthroughCasesInSwitch": true
   },
   "include": ["src"],
-  "exclude": ["src/sim.test.ts"]
+  "exclude": ["src/sim.test.ts", "src/race.test.ts"]
 }

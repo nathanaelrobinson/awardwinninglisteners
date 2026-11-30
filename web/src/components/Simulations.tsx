@@ -4,14 +4,13 @@
 // lines. Pin this week's games to keep only the seasons that went that way.
 // The source table is P(win) if that rating world was the true one.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { getSimModel } from '../league';
+import { getRolled, loadSimModel } from '../rollCache';
 import type { Rolled, SimModel } from '../sim';
 import {
   expectedTeamWins, finishedFirst, gameHome, gameSwing, leadOf, leadPhrase, pinMatches,
-  playedHistory, playerBanked, pwinBySource, pwinOf, remainingWeeks, rollAll, rollSeason,
+  playedHistory, playerBanked, pwinBySource, pwinOf, remainingWeeks, rollSeason,
   sourceLabel, toggleGamePin, type Pin,
 } from '../sim';
-import type { RollRequest, RollResponse } from '../sim.worker';
 import TeamLogo from './TeamLogo';
 
 type View = 'all' | 'margin';
@@ -94,60 +93,38 @@ export default function Simulations({ myName }: { myName: string }) {
 
   useEffect(() => {
     let alive = true;
-    getSimModel()
+    loadSimModel()
       .then((m) => { if (alive) { setModel(m); setMeIdx(Math.max(0, m.players.indexOf(myName))); } })
       .catch(() => { if (alive) setError('The projection is not ready yet.'); });
     return () => { alive = false; };
   }, [myName]);
 
-  // Rolling blocks for a moment even in a worker, so paint the busy state first
-  // and keep each cohort by size and seed rather than re-rolling on every toggle.
-  const cohorts = useRef(new Map<string, Rolled>());
-  const worker = useRef<Worker | null>(null);
+  // Rolling blocks for a moment even in a worker, so paint the busy state first.
+  // The shared cache keeps each roll by model, size and seed, so a toggle or
+  // the Standings card does not roll again.
   const reqId = useRef(0);
 
   useEffect(() => {
-    try {
-      worker.current = new Worker(new URL('../sim.worker.ts', import.meta.url), { type: 'module' });
-    } catch {
-      worker.current = null;          // fall back to rolling on this thread
-    }
-    return () => { worker.current?.terminate(); worker.current = null; };
-  }, []);
-
-  useEffect(() => {
     if (!model) return;
-    const key = `${nSims}|${seed}`;
-    const hit = cohorts.current.get(key);
-    if (hit) { setRolled(hit); return; }
-
     const id = ++reqId.current;
+    let settled = false;
     const accept = (r: Rolled) => {
+      settled = true;
       if (id !== reqId.current) return;   // a newer request has already started
-      cohorts.current.set(key, r);
       cloudCache.current.clear();
       setRolled(r); setPicked(null); setHover(null); setBusy(false);
     };
-    setBusy(true); setDone(0);
-
-    const w = worker.current;
-    if (!w) {
-      const t = window.setTimeout(() => accept(rollAll(model, nSims, seed)), 16);
-      return () => window.clearTimeout(t);
-    }
-    const onMsg = (e: MessageEvent<RollResponse>) => {
-      if (e.data.id !== id) return;
-      if (e.data.type === 'progress') setDone(e.data.done);
-      else if (e.data.type === 'done') accept(e.data.rolled);
-      else { setBusy(false); setError('The simulation could not run: ' + e.data.message); }
-    };
-    w.addEventListener('message', onMsg);
-    const req: RollRequest = { id, model, nSims, seed };
-    w.postMessage(req);
-    return () => w.removeEventListener('message', onMsg);
+    const p = getRolled(model, nSims, seed, (d) => { if (id === reqId.current) setDone(d); });
+    // A cached roll resolves in a microtask. Show the busy state only for a new roll.
+    queueMicrotask(() => { if (!settled && id === reqId.current) { setBusy(true); setDone(0); } });
+    p.then(accept, (e: unknown) => {
+      if (id !== reqId.current) return;
+      setBusy(false);
+      setError('The simulation could not run: ' + (e instanceof Error ? e.message : String(e)));
+    });
   }, [model, nSims, seed]);
 
-  useEffect(() => { cohorts.current.clear(); setPins([]); }, [model]);
+  useEffect(() => { setPins([]); }, [model]);
   useEffect(() => {
     if (model && pinWeek == null) setPinWeek(model.week);
   }, [model, pinWeek]);
