@@ -26,6 +26,8 @@ class Store(Protocol):
     def put_live(self, doc: dict) -> None: ...
     def get_sim_model(self) -> dict | None: ...
     def put_sim_model(self, doc: dict) -> None: ...
+    def get_week_scores(self) -> dict: ...
+    def put_week_scores(self, doc: dict) -> None: ...
     def put_week(self, week: int, doc: dict) -> None: ...
     def list_weeks(self) -> list[dict]: ...
     def add_snapshot(self, snapshot: dict) -> str: ...
@@ -54,6 +56,7 @@ class InMemoryStore:
         self._standings: dict | None = None
         self._preseason: dict | None = None
         self._sim_model: dict | None = None
+        self._week_scores: dict = {}
         self._live: dict | None = None
         self._weeks: dict[int, dict] = {}
         self._snapshots: list[dict] = []
@@ -112,6 +115,13 @@ class InMemoryStore:
     def put_sim_model(self, doc):
         with self._lock:
             self._sim_model = doc
+
+    def get_week_scores(self):
+        return dict(self._week_scores)
+
+    def put_week_scores(self, doc):
+        with self._lock:
+            self._week_scores = dict(doc)
 
     def put_week(self, week, doc):
         with self._lock:
@@ -357,6 +367,15 @@ class SqliteStore:
     def put_sim_model(self, doc: dict) -> None:
         with self._lock:
             self._db.execute("INSERT OR REPLACE INTO kv (k, v) VALUES ('sim_model', ?)",
+                             (json.dumps(doc),))
+
+    def get_week_scores(self) -> dict:
+        row = self._db.execute("SELECT v FROM kv WHERE k='week_scores'").fetchone()
+        return json.loads(row[0]) if row else {}
+
+    def put_week_scores(self, doc: dict) -> None:
+        with self._lock:
+            self._db.execute("INSERT OR REPLACE INTO kv (k, v) VALUES ('week_scores', ?)",
                              (json.dumps(doc),))
 
     def put_week(self, week: int, doc: dict) -> None:
