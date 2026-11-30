@@ -8,8 +8,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { playerColor } from '../colors';
 import {
-  chances, defaultHighlight, likelyRecord, matchMask, medianFinal, recordLabel,
-  sampleSeasons, teamRecords, visibleChips, type RecordSet,
+  chances, defaultHighlight, fanAlpha, hasRemaining, likelyRecords, matchMask, medianFinal,
+  recordLabel, sampleSeasons, teamRecords, visibleChips, type RecordSet,
 } from '../race';
 import { DEFAULT_SEED, DEFAULT_SIMS, getRolled, loadSimModel } from '../rollCache';
 import { playedHistory, type Rolled, type SimModel } from '../sim';
@@ -75,7 +75,9 @@ export default function RaceCard({ me, serverPwin, currentWins }: Props) {
     return () => ro.disconnect();
   }, [rolled]);
 
-  const tr = useMemo(() => (model && rolled ? teamRecords(model, rolled) : null), [model, rolled]);
+  const live = !!model && hasRemaining(model);
+  const tr = useMemo(() => (model && rolled && live ? teamRecords(model, rolled) : null),
+    [model, rolled, live]);
   const mask = useMemo(() => (tr && rolled ? matchMask(tr, rolled.nSims, set) : null), [tr, rolled, set]);
   const sim = useMemo(() => (rolled && mask ? chances(rolled.winner, mask, rolled.nPlayers) : null),
     [rolled, mask]);
@@ -95,6 +97,12 @@ export default function RaceCard({ me, serverPwin, currentWins }: Props) {
 
   const medians = useMemo(() => (rolled && mask
     ? players.map((_, pi) => medianFinal(rolled, mask, pi)) : []), [rolled, mask, players]);
+
+  // One pass over the seasons for every chip. It runs again only when the roll or the set records change.
+  const likely = useMemo(() => (model && rolled && tr && mask
+    ? likelyRecords(tr, rolled.winner, mask,
+      model.players.map((p) => model.rosters[p].map((c) => model.teams.indexOf(c))))
+    : null), [model, rolled, tr, mask]);
 
   const H = width < 500 ? 260 : 320;
   // The draw step keeps the y scale here. The end labels read it on the next render.
@@ -154,7 +162,7 @@ export default function RaceCard({ me, serverPwin, currentWins }: Props) {
       // Simulated seasons.
       g.strokeStyle = color; g.lineWidth = 1;
       // A faded player stays visible as context. The highlighted player is clear on top.
-      g.globalAlpha = (on ? 120 : 15) / Math.max(1, sample.length);
+      g.globalAlpha = fanAlpha(on, sample.length);
       const base = history.totals[pi]?.[history.weeks.length - 1] ?? 0;
       for (const s of sample) {
         const j = jitter(s);
@@ -181,7 +189,7 @@ export default function RaceCard({ me, serverPwin, currentWins }: Props) {
   }, [rolled, mask, history, model, width, H, start, hl, players, lastDone]);
 
 
-  if (!model || !rolled || !tr || !mask || !sim || players.length === 0) return null;
+  if (!model || !rolled || !tr || !mask || !sim || !likely || players.length === 0) return null;
 
   const scale = labelScale.current;
   const labelYs = scale
@@ -258,9 +266,9 @@ export default function RaceCard({ me, serverPwin, currentWins }: Props) {
               <div className="race-chips">
                 {teams.map((t) => {
                   const fixed = set.get(t);
-                  const likely = likelyRecord(tr, rolled.winner, mask, t, pi);
-                  if (!visibleChips(likely, fixed !== undefined)) return null;
-                  const shown = fixed ?? likely!;
+                  const best = likely[pi][teams.indexOf(t)];
+                  if (!visibleChips(best, fixed !== undefined)) return null;
+                  const shown = fixed ?? best!;
                   return (
                     <button key={t} type="button"
                             className={`race-chip${fixed !== undefined ? ' set' : ''}`}

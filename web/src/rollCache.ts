@@ -10,16 +10,29 @@ import type { RollRequest, RollResponse } from './sim.worker.ts';
 export const DEFAULT_SIMS = 100000;
 export const DEFAULT_SEED = 12345;
 
+// A model older than this is fetched again. The server rebuilds it about
+// every 15 minutes on game days.
+const MODEL_TTL_MS = 5 * 60_000;
 let modelPromise: Promise<SimModel> | null = null;
+let modelAt = 0;
 
 /** The sim-model. A failed fetch is not kept, so the next call tries again. */
 export function loadSimModel(): Promise<SimModel> {
-  if (!modelPromise) {
-    modelPromise = getSimModel();
-    modelPromise.catch(() => { modelPromise = null; });
+  if (!modelPromise || Date.now() - modelAt > MODEL_TTL_MS) {
+    modelAt = Date.now();
+    const p = getSimModel();
+    modelPromise = p;
+    p.catch(() => { if (modelPromise === p) modelPromise = null; });
   }
   return modelPromise;
 }
+
+/** Forget the kept model. Tests use this. */
+export function resetSimModel(): void { modelPromise = null; modelAt = 0; }
+
+// One roll is about 11 MB. Keep the default roll of the newest model and the
+// two newest other rolls, so Resimulate does not grow memory without a limit.
+const KEEP_OTHERS = 2;
 
 const rolls = new Map<string, Promise<Rolled>>();
 const listeners = new Map<string, Set<(done: number) => void>>();
@@ -46,12 +59,14 @@ function getWorker(): Worker | null {
 export function getRolled(m: SimModel, nSims: number, seed: number,
                           onProgress?: (done: number) => void): Promise<Rolled> {
   const key = `${m.computed_at}|${nSims}|${seed}`;
-  if (onProgress) {
-    if (!listeners.has(key)) listeners.set(key, new Set());
-    listeners.get(key)!.add(onProgress);
-  }
   const hit = rolls.get(key);
-  if (hit) return hit;
+  if (hit) {
+    rolls.delete(key); rolls.set(key, hit);        // mark it as the newest
+    // A roll that still runs keeps its listeners. A finished roll has none.
+    if (onProgress) listeners.get(key)?.add(onProgress);
+    return hit;
+  }
+  if (onProgress) listeners.set(key, new Set([onProgress]));
 
   const progress = (done: number) => listeners.get(key)?.forEach((f) => f(done));
   const w = getWorker();
@@ -75,7 +90,21 @@ export function getRolled(m: SimModel, nSims: number, seed: number,
     w.postMessage(req);
   });
   rolls.set(key, p);
+  evict(`${m.computed_at}|${DEFAULT_SIMS}|${DEFAULT_SEED}`);
   // Keep a good roll. Forget a failed roll, so the next call tries again.
   p.then(() => listeners.delete(key), () => { rolls.delete(key); listeners.delete(key); });
   return p;
+}
+
+/**
+ * Keep the default roll of the newest model and the KEEP_OTHERS newest other
+ * rolls. Drop all other rolls, which includes the default rolls of older models.
+ */
+function evict(defaultKey: string): void {
+  const defaultSuffix = defaultKey.slice(defaultKey.indexOf('|'));
+  for (const k of [...rolls.keys()]) {
+    if (k.endsWith(defaultSuffix) && k !== defaultKey) rolls.delete(k);
+  }
+  const others = [...rolls.keys()].filter((k) => k !== defaultKey);
+  for (const k of others.slice(0, Math.max(0, others.length - KEEP_OTHERS))) rolls.delete(k);
 }

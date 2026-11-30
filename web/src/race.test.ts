@@ -8,6 +8,9 @@ import { rollAll, type Rolled, type SimModel } from './sim.ts';
 import {
   chances,
   defaultHighlight,
+  fanAlpha,
+  hasRemaining,
+  likelyRecords,
   likelyRecord,
   matchMask,
   medianFinal,
@@ -206,4 +209,79 @@ test('visibleChips keeps a set chip for a player who is out', () => {
   assert.equal(visibleChips(null, true), true);
   assert.equal(visibleChips(null, false), false);
   assert.equal(visibleChips(3, false), true);
+});
+
+test('likelyRecords matches likelyRecord for every player and team', () => {
+  const m = toy({
+    week: 13, weeks: [13, 14],
+    players: ['Nate', 'Evan'],
+    rosters: { Nate: ['BUF', 'MIA'], Evan: ['NYJ', 'NE'] },
+    teams: ['BUF', 'NYJ', 'MIA', 'NE'],
+    strength: [[1, 0, 0, -1], [0, 1, -1, 0]],
+    sigma: [1, 1, 1, 1],
+    banked: [0, 0, 0, 0],
+    games: [[13, 'BUF', 'NYJ', null], [13, 'MIA', 'NE', null], [14, 'BUF', 'MIA', null], [14, 'NYJ', 'NE', null]],
+  });
+  const r = rollAll(m, 500, 3);
+  const tr = teamRecords(m, r);
+  const mask = matchMask(tr, r.nSims, new Map([[0, 1]]));
+  const teams = [[0, 2], [1, 3]];
+  const got = likelyRecords(tr, r.winner, mask, teams);
+  teams.forEach((ts, pi) => ts.forEach((t, k) =>
+    assert.equal(got[pi][k], likelyRecord(tr, r.winner, mask, t, pi))));
+});
+
+test('hasRemaining is false after the last week is final', () => {
+  assert.equal(hasRemaining(toy()), true);
+  assert.equal(hasRemaining(toy({ weeks: [], games: [] })), false);
+});
+
+test('fanAlpha stays inside 0 to 1 for a small sample', () => {
+  assert.equal(fanAlpha(true, 50), 1);
+  assert.ok(fanAlpha(false, 5) <= 1);
+  assert.equal(fanAlpha(true, 1200), 0.1);
+  assert.equal(fanAlpha(false, 0), 1);
+});
+
+test('the roll cache keeps the default roll and the two newest others', async () => {
+  const { getRolled, DEFAULT_SIMS, DEFAULT_SEED } = await import('./rollCache.ts');
+  const m = toy({ computed_at: 303 });
+  const def = getRolled(m, DEFAULT_SIMS, DEFAULT_SEED);
+  const a = getRolled(m, 10, 1);
+  getRolled(m, 10, 2);
+  getRolled(m, 10, 3);
+  await Promise.all([def, a]);
+  assert.notEqual(getRolled(m, 10, 1), a);          // evicted, so a new roll
+  assert.equal(getRolled(m, DEFAULT_SIMS, DEFAULT_SEED), def);
+});
+
+test('loadSimModel fetches again after five minutes', async () => {
+  const mod = await import('./rollCache.ts');
+  const realFetch = globalThis.fetch, realNow = Date.now;
+  let t = 1_000_000_000, calls = 0;
+  Date.now = () => t;
+  globalThis.fetch = (async () => {
+    calls++;
+    return new Response(JSON.stringify(toy({ computed_at: 400 + calls })), { status: 200 });
+  }) as typeof fetch;
+  try {
+    mod.resetSimModel();
+    const a = await mod.loadSimModel();
+    t += 60_000;
+    assert.equal(await mod.loadSimModel(), a);
+    t += 5 * 60_000;
+    const b = await mod.loadSimModel();
+    assert.notEqual(b.computed_at, a.computed_at);
+    assert.equal(calls, 2);
+  } finally {
+    globalThis.fetch = realFetch; Date.now = realNow;
+  }
+});
+
+test('the roll cache drops the default roll of an older model', async () => {
+  const { getRolled, DEFAULT_SIMS, DEFAULT_SEED } = await import('./rollCache.ts');
+  const old = getRolled(toy({ computed_at: 501 }), DEFAULT_SIMS, DEFAULT_SEED);
+  await old;
+  await getRolled(toy({ computed_at: 502 }), DEFAULT_SIMS, DEFAULT_SEED);
+  assert.notEqual(getRolled(toy({ computed_at: 501 }), DEFAULT_SIMS, DEFAULT_SEED), old);
 });

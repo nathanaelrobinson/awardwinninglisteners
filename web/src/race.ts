@@ -100,13 +100,26 @@ export function likelyRecord(
 
 /** Median final total of player `pi` over the matching seasons, or null for none. */
 export function medianFinal(r: Rolled, mask: Uint8Array, pi: number): number | null {
+  if (r.nWeeks === 0) return null;
   const last = r.nWeeks - 1;
-  const vals: number[] = [];
-  for (let s = 0; s < r.nSims; s++) if (mask[s]) vals.push(r.paths[pi][s * r.nWeeks + last]);
-  if (vals.length === 0) return null;
-  vals.sort((a, b) => a - b);
-  const mid = vals.length >> 1;
-  return vals.length % 2 ? vals[mid] : (vals[mid - 1] + vals[mid]) / 2;
+  // Totals are small whole numbers, so count them and walk the counts.
+  const counts = new Map<number, number>();
+  let n = 0;
+  for (let s = 0; s < r.nSims; s++) {
+    if (!mask[s]) continue;
+    const v = r.paths[pi][s * r.nWeeks + last];
+    counts.set(v, (counts.get(v) ?? 0) + 1);
+    n++;
+  }
+  if (n === 0) return null;
+  const keys = [...counts.keys()].sort((a, b) => a - b);
+  const at = (k: number) => {          // the value at sorted position k
+    let seen = 0;
+    for (const v of keys) { seen += counts.get(v)!; if (seen > k) return v; }
+    return keys[keys.length - 1];
+  };
+  const mid = n >> 1;
+  return n % 2 ? at(mid) : (at(mid - 1) + at(mid)) / 2;
 }
 
 /** At most k matching season indices, evenly spaced and in order. */
@@ -139,4 +152,39 @@ export function defaultHighlight(players: string[], me: string | null,
 /** Show a chip when it has a likely record or when the member set it. */
 export function visibleChips(likely: number | null, isSet: boolean): boolean {
   return likely !== null || isSet;
+}
+
+/**
+ * likelyRecord for each player and each of their teams, in one pass over the
+ * seasons. `teams[pi]` holds the team indexes of player pi.
+ */
+export function likelyRecords(tr: TeamRecords, winner: Uint8Array, mask: Uint8Array,
+                              teams: number[][]): (number | null)[][] {
+  const maxGames = Math.max(0, ...Array.from(tr.games));
+  const hist = teams.map((ts) => ts.map(() => new Uint32Array(maxGames + 1)));
+  for (let s = 0; s < winner.length; s++) {
+    if (!mask[s] || winner[s] === 0) continue;
+    const row = s * tr.nTeams;
+    for (let pi = 0; pi < teams.length; pi++) {
+      if (!finishedFirst(winner, s, pi)) continue;
+      const ts = teams[pi];
+      for (let k = 0; k < ts.length; k++) hist[pi][k][tr.wins[row + ts[k]]]++;
+    }
+  }
+  return hist.map((byTeam) => byTeam.map((h) => {
+    let best: number | null = null, bestN = 0;
+    for (let w = h.length - 1; w >= 0; w--) if (h[w] > bestN) { best = w; bestN = h[w]; }
+    return best;
+  }));
+}
+
+/** False once every game of the season is final. The card shows nothing then. */
+export function hasRemaining(m: SimModel): boolean {
+  return m.weeks.length > 0 && m.games.length > 0;
+}
+
+/** Line opacity for a fan of n seasons. A canvas ignores a value above 1. */
+export function fanAlpha(on: boolean, n: number): number {
+  if (n <= 0) return 1;
+  return Math.min(1, (on ? 120 : 15) / n);
 }
