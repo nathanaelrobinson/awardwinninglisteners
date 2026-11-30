@@ -76,6 +76,10 @@ class AsOfStore:
                 best[r["source"]] = r
         return best
 
+    def all_ratings(self) -> list[dict]:
+        return [r for r in self._store.all_ratings()
+                if float(r["fetched_at"]) <= self.as_of]
+
     def odds_for_week(self, season: int, week: int) -> list[dict]:
         return [r for r in self._store.odds_for_week(season, week)
                 if float(r.get("fetched_at") or 0.0) <= self.as_of]
@@ -128,7 +132,7 @@ _MODEL_CACHE: dict = {}
 _MODEL_CACHE_MAX = 64
 
 
-def _model(store, played: pd.DataFrame, remaining: pd.DataFrame):
+def _model(store, sched: pd.DataFrame, played: pd.DataFrame, remaining: pd.DataFrame):
     """(names, matrix, weights, posterior mean, ratings stamp) — the same
     construction `live.compute_live` scores remaining games with, minus the
     Kalshi sigma calibration (it only feeds the season sim, not a game's p)."""
@@ -152,7 +156,8 @@ def _model(store, played: pd.DataFrame, remaining: pd.DataFrame):
         raise NoRatings("no usable rating sources")
     names = list(sources)
     matrix = to_common_scale(sources)
-    weights = _live.bma_weights(matrix, _live.prior_weights(names), ph, pa, pw)
+    from . import prequential
+    weights = prequential.weights(store, sched, names)
     post_mean, _sd = _live.posterior_strength(matrix, weights, ph, pa, pw)
     out = (names, matrix, weights, post_mean, stamp)
     if len(_MODEL_CACHE) >= _MODEL_CACHE_MAX:
@@ -222,7 +227,7 @@ def game_probs(store, sched_df: pd.DataFrame, *, season: int, as_of: float | Non
         stamp = max((float(r["fetched_at"]) for r in latest.values()), default=None)
         return {**base, "model_version": model_version(stamp),
                 "ratings_fetched_at": iso_utc(stamp), "weights": {}, "games": []}
-    names, matrix, weights, post_mean, stamp = _model(view, played, remaining)
+    names, matrix, weights, post_mean, stamp = _model(view, sched, played, remaining)
     rh, ra = _live.remaining_matchups(remaining)
     p_model = np.asarray(win_prob(post_mean[rh], post_mean[ra]), dtype=float)
     p_voice = [np.asarray(win_prob(matrix[j, rh], matrix[j, ra]), dtype=float)
