@@ -9,9 +9,14 @@ import pandas as pd
 from .teams import TEAMS
 
 
+# nfl_data_py.import_schedules reads habitatring.com/games.csv. That URL
+# returns 404 since 2026-11-27. Read the same file from nflverse instead.
+SCHEDULE_URL = "https://github.com/nflverse/nflverse-data/releases/download/schedules/games.csv"
+
+
 def _load_schedule() -> pd.DataFrame:
-    import nfl_data_py as nfl
-    return nfl.import_schedules([2026])
+    df = pd.read_csv(SCHEDULE_URL)
+    return df[df["season"] == 2026]
 
 
 def wins_from_schedule(df: pd.DataFrame) -> dict[str, int]:
