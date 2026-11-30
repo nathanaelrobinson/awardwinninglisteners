@@ -1,0 +1,158 @@
+// web/src/race.test.ts
+//
+// The race card on Standings reads team records, a record filter and chances
+// from the rolled seasons. These tests pin that arithmetic.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { rollAll, type Rolled, type SimModel } from './sim.ts';
+import {
+  chances,
+  likelyRecord,
+  matchMask,
+  medianFinal,
+  recordLabel,
+  sampleSeasons,
+  teamRecords,
+  type TeamRecords,
+} from './race.ts';
+
+function toy(over: Partial<SimModel> = {}): SimModel {
+  return {
+    week: 1,
+    computed_at: 0,
+    ratings_fetched_at: null,
+    hfa: 0,
+    scale: 13.5,
+    players: ['Nate', 'Evan'],
+    rosters: { Nate: ['BUF'], Evan: ['NYJ'] },
+    teams: ['BUF', 'NYJ'],
+    sources: ['kalshi', 'epa'],
+    weights: [0.5, 0.5],
+    strength: [[7, -7], [-7, 7]],
+    sigma: [0, 0],
+    banked: [0, 0],
+    weeks: [1],
+    games: [[1, 'BUF', 'NYJ', 0.8]],
+    played: [],
+    ...over,
+  };
+}
+
+// A week-2 model where BUF already beat NYJ on Thursday and one game is left.
+const midWeek = () => toy({
+  week: 2,
+  weeks: [2],
+  banked: [1, 0],
+  played: [[2, 'BUF', 'NYJ', 1, 20, 10]],
+  games: [[2, 'NYJ', 'BUF', null]],
+});
+
+const BUF = 0, NYJ = 1;
+
+test('teamRecords counts current-week finals', () => {
+  const m = midWeek();
+  const r = rollAll(m, 50, 1);
+  const tr = teamRecords(m, r);
+  assert.equal(tr.games[BUF], 2);
+  assert.equal(tr.games[NYJ], 2);
+  for (let s = 0; s < r.nSims; s++) assert.ok(tr.wins[s * tr.nTeams + BUF] >= 1);
+});
+
+test('teamRecords ignores finals from earlier weeks', () => {
+  const m = toy({
+    week: 2, weeks: [2], banked: [1, 0],
+    played: [[1, 'BUF', 'NYJ', 1, 20, 10]],
+    games: [[2, 'NYJ', 'BUF', null]],
+  });
+  const tr = teamRecords(m, rollAll(m, 10, 1));
+  assert.equal(tr.games[BUF], 1);
+  assert.equal(tr.games[NYJ], 1);
+});
+
+test('a tie is a game and not a win', () => {
+  const m = toy({
+    week: 2, weeks: [2],
+    played: [[2, 'BUF', 'NYJ', -1, 17, 17]],
+    games: [[2, 'NYJ', 'BUF', null]],
+  });
+  const r = rollAll(m, 20, 1);
+  const tr = teamRecords(m, r);
+  assert.equal(tr.games[BUF], 2);
+  for (let s = 0; s < r.nSims; s++) {
+    const total = tr.wins[s * tr.nTeams + BUF] + tr.wins[s * tr.nTeams + NYJ];
+    assert.equal(total, 1);    // only the game left can give a win
+  }
+});
+
+test('bye week gives fewer games', () => {
+  const m = toy({
+    week: 13, weeks: [13, 14],
+    players: ['Nate', 'Evan'],
+    rosters: { Nate: ['BUF', 'MIA'], Evan: ['NYJ', 'NE'] },
+    teams: ['BUF', 'NYJ', 'MIA', 'NE'],
+    strength: [[1, 0, 0, -1], [0, 1, -1, 0]],
+    sigma: [0, 0, 0, 0],
+    banked: [0, 0, 0, 0],
+    games: [[13, 'BUF', 'NYJ', null], [13, 'MIA', 'NE', null], [14, 'BUF', 'MIA', null]],
+  });
+  const tr = teamRecords(m, rollAll(m, 10, 1));
+  assert.deepEqual(Array.from(tr.games), [2, 1, 2, 1]);
+});
+
+test('matchMask with an empty set matches every season', () => {
+  const m = midWeek();
+  const r = rollAll(m, 40, 1);
+  const mask = matchMask(teamRecords(m, r), r.nSims, new Map());
+  assert.equal(mask.reduce((a, b) => a + b, 0), 40);
+});
+
+test('matchMask rules out a record a final makes impossible', () => {
+  const m = midWeek();
+  const r = rollAll(m, 40, 1);
+  const mask = matchMask(teamRecords(m, r), r.nSims, new Map([[BUF, 0]]));
+  assert.equal(mask.reduce((a, b) => a + b, 0), 0);
+});
+
+test('chances divides wins by matching seasons and counts co-champions', () => {
+  const out = chances(Uint8Array.of(0b11, 0b01, 0b10), Uint8Array.of(1, 1, 0), 2);
+  assert.equal(out.n, 2);
+  assert.deepEqual(out.pwin, [1, 0.5]);
+});
+
+function hand(wins: number[]): TeamRecords {
+  return { wins: Uint8Array.from(wins), games: Uint8Array.of(4), nTeams: 1 };
+}
+
+test('likelyRecord picks the most common wins and breaks ties high', () => {
+  const tr = hand([2, 3, 3, 2]);
+  const winner = Uint8Array.of(1, 1, 1, 1);
+  assert.equal(likelyRecord(tr, winner, Uint8Array.of(1, 1, 1, 1), 0, 0), 3);
+  // 2 and 3 each appear once in the matching seasons: the tie goes high.
+  assert.equal(likelyRecord(tr, winner, Uint8Array.of(1, 1, 0, 0), 0, 0), 3);
+});
+
+test('likelyRecord is null when the player wins no matching season', () => {
+  const tr = hand([2, 3]);
+  assert.equal(likelyRecord(tr, Uint8Array.of(0b10, 0b10), Uint8Array.of(1, 1), 0, 0), null);
+});
+
+test('medianFinal over matching seasons', () => {
+  // Two remaining weeks, three seasons. Last-week totals are 10, 30, 20.
+  const r = { nSims: 3, nWeeks: 2, paths: [Int16Array.of(5, 10, 6, 30, 7, 20)] } as unknown as Rolled;
+  assert.equal(medianFinal(r, Uint8Array.of(1, 1, 1), 0), 20);
+  assert.equal(medianFinal(r, Uint8Array.of(1, 0, 1), 0), 15);
+  assert.equal(medianFinal(r, Uint8Array.of(0, 0, 0), 0), null);
+});
+
+test('sampleSeasons returns at most k matching indices in order', () => {
+  const mask = Uint8Array.of(1, 0, 1, 1, 0, 1, 1);
+  assert.deepEqual(sampleSeasons(mask, 10), [0, 2, 3, 5, 6]);
+  const two = sampleSeasons(mask, 2);
+  assert.equal(two.length, 2);
+  assert.ok(two.every((s) => mask[s] === 1));
+  assert.ok(two[0] < two[1]);
+});
+
+test('recordLabel gives wins and losses', () => {
+  assert.equal(recordLabel(4, 6), '4-2');
+});
