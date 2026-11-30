@@ -183,8 +183,59 @@ export function hasRemaining(m: SimModel): boolean {
   return m.weeks.length > 0 && m.games.length > 0;
 }
 
-/** Line opacity for a fan of n seasons. A canvas ignores a value above 1. */
-export function fanAlpha(on: boolean, n: number): number {
+/** Line opacity for a cloud of n seasons. A canvas ignores a value above 1. */
+export function fanAlpha(n: number): number {
   if (n <= 0) return 1;
-  return Math.min(1, (on ? 120 : 15) / n);
+  return Math.min(1, 60 / n);
+}
+
+/**
+ * The q quantile of player `pi`'s total at each remaining week, over the
+ * matching seasons. The rank is floor(q * n), with a maximum of n - 1.
+ * With no matching season, the result is null.
+ */
+export function quantilePath(r: Rolled, mask: Uint8Array, pi: number, q: number): number[] | null {
+  const out: number[] = [];
+  for (let w = 0; w < r.nWeeks; w++) {
+    const counts = new Map<number, number>();
+    let n = 0;
+    for (let s = 0; s < r.nSims; s++) {
+      if (!mask[s]) continue;
+      const v = r.paths[pi][s * r.nWeeks + w];
+      counts.set(v, (counts.get(v) ?? 0) + 1);
+      n++;
+    }
+    if (n === 0) return null;
+    const rank = Math.min(n - 1, Math.floor(q * n));
+    let seen = 0;
+    for (const v of [...counts.keys()].sort((a, b) => a - b)) {
+      seen += counts.get(v)!;
+      if (seen > rank) { out.push(v); break; }
+    }
+  }
+  return out;
+}
+
+/** Wins, losses and ties of each team before the start week. Team index follows `m.teams`. */
+export function teamSeason(m: SimModel): { w: Uint8Array; l: Uint8Array; t: Uint8Array } {
+  const n = m.teams.length;
+  const ti = new Map(m.teams.map((c, i) => [c, i]));
+  const w = new Uint8Array(n), l = new Uint8Array(n), t = new Uint8Array(n);
+  const start = m.weeks.length > 0 ? m.weeks[0] : Infinity;
+  for (const [wk, home, away, hw] of m.played) {
+    if (wk >= start) continue;
+    const h = ti.get(home), a = ti.get(away);
+    if (h === undefined || a === undefined) continue;
+    if (hw === 1) { w[h]++; l[a]++; } else if (hw === 0) { w[a]++; l[h]++; } else { t[h]++; t[a]++; }
+  }
+  return { w, l, t };
+}
+
+/**
+ * A final season record: the record before the start week plus `wins` of the
+ * `games` from the start week. A tie in the season so far shows as a third number.
+ */
+export function finalLabel(w: number, l: number, t: number, wins: number, games: number): string {
+  const rec = `${w + wins}-${l + games - wins}`;
+  return t > 0 ? `${rec}-${t}` : rec;
 }
