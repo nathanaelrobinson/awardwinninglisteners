@@ -284,7 +284,8 @@ def posterior_strength(matrix, weights, home_idx, away_idx, home_won, *,
 
 def source_matrix(totals_path, power_path, kalshi_dist_path, home, away,
                   store=None, banked=None, cal_home=None, cal_away=None,
-                  played_home=None, played_away=None, played_won=None):
+                  played_home=None, played_away=None, played_won=None,
+                  sched_df=None):
     """(matrix, weights, names, sigma_full).
 
     Live callers pass remaining `home`/`away` and `banked` so totals invert
@@ -293,7 +294,8 @@ def source_matrix(totals_path, power_path, kalshi_dist_path, home, away,
 
     Weights start at `prior_weights` (market_strength half the mixture when
     present) and, when completed games are passed, become the BMA posterior
-    over voices.
+    over voices. With `store` and `sched_df`, the posterior scores each week
+    with the ratings from before that week (see prequential.py).
     """
     ens = _ensemble(totals_path, power_path, kalshi_dist_path,
                     home, away, store=store, banked=banked,
@@ -302,7 +304,10 @@ def source_matrix(totals_path, power_path, kalshi_dist_path, home, away,
     names = list(sources)
     matrix = to_common_scale(sources)
     w = prior_weights(names)
-    if played_home is not None:
+    if store is not None and sched_df is not None:
+        from . import prequential
+        w = prequential.weights(store, sched_df, names)
+    elif played_home is not None:
         w = bma_weights(matrix, w, played_home, played_away, played_won)
     return matrix, w, names, sigma_full
 
@@ -595,7 +600,7 @@ def compute_live(rosters: dict, sched_df: pd.DataFrame, *, totals_path=None, pow
     matrix, weights, _names, sigma_full = source_matrix(
         totals_path, power_path, kalshi_dist_path, rem_home, rem_away, store=store,
         banked=banked, cal_home=full_home, cal_away=full_away,
-        played_home=ph, played_away=pa, played_won=pw)
+        played_home=ph, played_away=pa, played_won=pw, sched_df=sched_df)
     ens = _ensemble(totals_path, power_path, kalshi_dist_path, rem_home, rem_away,
                     store=store, banked=banked, cal_home=full_home, cal_away=full_away)
     snap = _voice_snapshot(matrix, _names, sigma_full, ens)
@@ -705,7 +710,11 @@ def compute_live(rosters: dict, sched_df: pd.DataFrame, *, totals_path=None, pow
     if len(ph):
         pp = np.clip(win_prob(post_mean[ph], post_mean[pa]), 0.0, 1.0)
         brier = round(float(np.mean((pp - pw.astype(float)) ** 2)), 4)
-    ll = bma_loglik(matrix, ph, pa, pw)
+    if store is not None:
+        from . import prequential
+        ll = prequential.loglik(store, sched_df, _names)
+    else:
+        ll = bma_loglik(matrix, ph, pa, pw)
     return {"week": week, "computed_at": computed_at,
             "ratings_fetched_at": ratings_fetched_at,
             "engine": live_engine(_names),

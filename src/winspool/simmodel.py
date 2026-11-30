@@ -54,7 +54,7 @@ def build_model(rosters: dict, sched_df: pd.DataFrame, *, totals_path=None, powe
     matrix, weights, names, sigma_full = live.source_matrix(
         totals_path, power_path, kalshi_dist_path, rem_home, rem_away, store=store,
         banked=banked, cal_home=full_home, cal_away=full_away,
-        played_home=ph, played_away=pa, played_won=pw)
+        played_home=ph, played_away=pa, played_won=pw, sched_df=sched_df)
     post_mean, post_sd = live.posterior_strength(matrix, weights, ph, pa, pw)
     this_week = live.games_in_week(remaining, week)
     rest = remaining[remaining["week"] != week].reset_index(drop=True)
