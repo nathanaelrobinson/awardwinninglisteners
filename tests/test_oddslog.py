@@ -75,48 +75,21 @@ def _at(ts, spread):
                        "yes_away": None, "p_home": None}]}
 
 
-def test_thinning_keeps_the_opening_and_the_last_read_before_kickoff():
-    from winspool.oddslog import thin_week
-    store = InMemoryStore({})
-    # kickoff is 2026-09-14T20:15 local; these are ordered, not absolute
-    for ts, spread in [(100.0, -1.5), (200.0, -2.0), (300.0, -2.5)]:
-        store.add_odds(_at(ts, spread))
-    removed = thin_week(store, FINISHED, 2026, 1)
-    kept = store.odds_for_week(2026, 1)
-    assert removed == 1
-    assert [r["fetched_at"] for r in kept] == [100.0, 300.0]
-
-
-def test_thinning_a_week_that_is_still_being_played_removes_nothing():
-    from winspool.oddslog import thin_week
-    store = InMemoryStore({})
-    store.add_odds(_at(100.0, -1.5))
-    store.add_odds(_at(200.0, -2.0))
-    unplayed = FINISHED.copy()
-    unplayed["home_score"] = [None]
-    unplayed["away_score"] = [None]
-    assert thin_week(store, unplayed, 2026, 1) == 0
-    assert len(store.odds_for_week(2026, 1)) == 2
-
-
-def test_thinning_is_idempotent():
-    from winspool.oddslog import thin_week
+def test_refresh_keeps_every_snapshot_of_a_finished_week():
+    """Backtests read the line as it stood an hour before kickoff, so every
+    hourly read of a finished week must stay in the log."""
     store = InMemoryStore({})
     for ts, spread in [(100.0, -1.5), (200.0, -2.0), (300.0, -2.5)]:
         store.add_odds(_at(ts, spread))
-    thin_week(store, FINISHED, 2026, 1)
-    assert thin_week(store, FINISHED, 2026, 1) == 0
-
-
-def test_thinning_keeps_every_source_separately():
-    from winspool.oddslog import thin_week
-    store = InMemoryStore({})
-    for ts in (100.0, 200.0, 300.0):
-        store.add_odds(_at(ts, -2.0))
-        store.add_odds({**_at(ts, -2.0), "source": "kalshi"})
-    thin_week(store, FINISHED, 2026, 1)
-    kept = store.odds_for_week(2026, 1)
-    assert sorted(r["source"] for r in kept) == ["book", "book", "kalshi", "kalshi"]
+    week2 = pd.DataFrame([
+        {"week": 2, "game_type": "REG", "home_team": "KC", "away_team": "LV",
+         "spread_line": 6.5, "total_line": 44.5, "home_score": None,
+         "away_score": None, "gameday": "2026-09-21", "gametime": "13:00"},
+    ])
+    refresh_odds(store, pd.concat([FINISHED, week2], ignore_index=True), 2026,
+                 sources={}, now=400.0)
+    assert [r["fetched_at"] for r in store.odds_for_week(2026, 1)] == [
+        100.0, 200.0, 300.0]
 
 
 def test_refresh_odds_shares_one_fetched_at():

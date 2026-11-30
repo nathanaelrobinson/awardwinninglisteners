@@ -9,7 +9,7 @@ health check fail rather than the model quietly age.
 import math
 import time
 
-from .teams import N_TEAMS
+from .teams import N_TEAMS, TEAMS
 
 DAY = 86400.0
 
@@ -51,15 +51,32 @@ def default_sources(store, fetch_week=None) -> dict:
 
     def _market(season, week):
         # Remaining-season GPF: posted lines for this week and every week
-        # after it. Past closes are a different object (they already happened)
-        # and a week-1-only solve is crushed by sparsity_ridge. Fetch those
-        # weeks onto the existing odds log; raise if a week has no line.
+        # after it. The book posts about one week ahead, so use only the
+        # weeks with lines today. Old look-ahead rows for other weeks stay
+        # in the log, but they do not vote.
         weeks = list(range(week, 19))
-        fetch_remaining_book(store, season, weeks, fetch_week)
-        games = closing_spreads(store, season, weeks)
+        posted = fetch_remaining_book(store, season, weeks, fetch_week)
+        games = closing_spreads(store, season, posted)
         if not games:
             raise RuntimeError("no remaining-slate spreads to invert")
-        return strength_from_spreads(games, current_week=week)
+        # A bye week leaves some teams without a posted game. Add the
+        # closing lines of finished weeks, newest first, until each team
+        # has a game. The recency weight makes these lines count less.
+        backfill = []
+        for past in range(week - 1, 0, -1):
+            if {t for g in games for t in g[:2]} >= set(TEAMS):
+                break
+            closes = closing_spreads(store, season, [past])
+            if closes:
+                games += closes
+                backfill.append(past)
+        doc = strength_from_spreads(games, current_week=week)
+        if doc:
+            doc["__meta__"] = {
+                "posted_weeks": posted,
+                "unposted_weeks": [w for w in weeks if w not in posted],
+                "backfill_weeks": backfill}
+        return doc
 
     return {
         "espn_fpi": ("power", lambda s, w: espn_fpi()),
