@@ -14,6 +14,7 @@ import {
   likelyRecord,
   matchMask,
   medianFinal,
+  quantilePath,
   recordLabel,
   sampleSeasons,
   teamRecords,
@@ -236,11 +237,10 @@ test('hasRemaining is false after the last week is final', () => {
   assert.equal(hasRemaining(toy({ weeks: [], games: [] })), false);
 });
 
-test('fanAlpha stays inside 0 to 1 for a small sample', () => {
-  assert.equal(fanAlpha(true, 50), 1);
-  assert.ok(fanAlpha(false, 5) <= 1);
-  assert.equal(fanAlpha(true, 1200), 0.1);
-  assert.equal(fanAlpha(false, 0), 1);
+test('fanAlpha stays inside 0 to 1 and fades a large cloud', () => {
+  assert.equal(fanAlpha(30), 1);
+  assert.equal(fanAlpha(1500), 0.04);
+  assert.equal(fanAlpha(0), 1);
 });
 
 test('the roll cache keeps the default roll and the two newest others', async () => {
@@ -284,4 +284,15 @@ test('the roll cache drops the default roll of an older model', async () => {
   await old;
   await getRolled(toy({ computed_at: 502 }), DEFAULT_SIMS, DEFAULT_SEED);
   assert.notEqual(getRolled(toy({ computed_at: 501 }), DEFAULT_SIMS, DEFAULT_SEED), old);
+});
+
+test('quantilePath gives a quantile of each remaining week over matching seasons', () => {
+  // Two remaining weeks, four seasons.
+  const r = { nSims: 4, nWeeks: 2, paths: [Int16Array.of(1, 10, 2, 20, 3, 30, 4, 40)] } as unknown as Rolled;
+  const all = Uint8Array.of(1, 1, 1, 1);
+  assert.deepEqual(quantilePath(r, all, 0, 0.5), [3, 30]);
+  assert.deepEqual(quantilePath(r, all, 0, 0), [1, 10]);
+  assert.deepEqual(quantilePath(r, all, 0, 1), [4, 40]);
+  assert.deepEqual(quantilePath(r, Uint8Array.of(1, 1, 0, 0), 0, 0.9), [2, 20]);
+  assert.equal(quantilePath(r, Uint8Array.of(0, 0, 0, 0), 0, 0.5), null);
 });

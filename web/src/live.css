@@ -589,7 +589,7 @@
 .race-label {
   position: absolute; right: 0; width: 72px; transform: translateY(-50%);
   border: 0; background: none; padding: 0 0 0 6px; text-align: left; cursor: pointer;
-  font: 700 12px/1.2 system-ui, sans-serif; opacity: 0.35; white-space: nowrap;
+  font: 700 12px/1.2 system-ui, sans-serif; opacity: 0.6; white-space: nowrap;
   overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums;
 }
 .race-label.on { opacity: 1; }

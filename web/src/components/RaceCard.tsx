@@ -9,12 +9,13 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { playerColor } from '../colors';
 import {
   chances, defaultHighlight, fanAlpha, hasRemaining, likelyRecords, matchMask, medianFinal,
-  recordLabel, sampleSeasons, teamRecords, visibleChips, type RecordSet,
+  quantilePath, recordLabel, sampleSeasons, teamRecords, visibleChips, type RecordSet,
 } from '../race';
 import { DEFAULT_SEED, DEFAULT_SIMS, getRolled, loadSimModel } from '../rollCache';
 import { playedHistory, type Rolled, type SimModel } from '../sim';
 
 const SAMPLE = 5000;
+const CLOUD = 1500;            // seasons drawn for the highlighted player
 const MIN_SEASONS = 1000;
 const LANE = 76;               // right-side space for the end labels
 const PAD = { l: 34, r: LANE, t: 10, b: 34 };
@@ -156,31 +157,58 @@ export default function RaceCard({ me, serverPwin, currentWins }: Props) {
     const hlIdx = players.indexOf(hl);
     if (hlIdx >= 0) order.push(hlIdx);
 
-    for (const pi of order) {
-      const on = pi === hlIdx;
-      const color = playerColor(players[pi]).bg;
-      // Simulated seasons.
-      g.strokeStyle = color; g.lineWidth = 1;
-      // A faded player stays visible as context. The highlighted player is clear on top.
-      g.globalAlpha = fanAlpha(on, sample.length);
-      const base = history.totals[pi]?.[history.weeks.length - 1] ?? 0;
-      for (const s of sample) {
-        const j = jitter(s);
-        g.beginPath();
-        g.moveTo(X(lastDone), Y(base));
-        for (let k = 0; k <= lastW; k++) g.lineTo(X(rolled.weeks[k]), Y(rolled.paths[pi][s * rolled.nWeeks + k] + j));
-        g.stroke();
-      }
-      // Real totals.
-      g.globalAlpha = on ? 1 : 0.35; g.lineWidth = on ? 3 : 2;
+    // Line from the start week to the latest completed week, then a line along `ys` for the remaining weeks.
+    const trace = (pi: number, ys: number[], from: number) => {
       g.beginPath();
-      for (let w = start; w <= lastDone; w++) {
+      for (let w = from; w <= lastDone; w++) {
         const i = history.weeks.indexOf(w);
         const v = i >= 0 ? history.totals[pi][i] : 0;
-        if (w === start) g.moveTo(X(w), Y(v)); else g.lineTo(X(w), Y(v));
+        if (w === from) g.moveTo(X(w), Y(v)); else g.lineTo(X(w), Y(v));
       }
+      for (let k = 0; k <= lastW; k++) g.lineTo(X(rolled.weeks[k]), Y(ys[k]));
       g.stroke();
-      g.beginPath(); g.arc(X(lastDone), Y(base), on ? 4 : 3, 0, Math.PI * 2); g.fillStyle = color; g.fill();
+    };
+
+    const base = (pi: number) => history.totals[pi]?.[history.weeks.length - 1] ?? 0;
+    const mids = players.map((_, pi) => quantilePath(rolled, mask, pi, 0.5));
+
+    // 1. The highlighted player's cloud of seasons shows the range of outcomes.
+    if (hlIdx >= 0) {
+      const cloud = sampleSeasons(mask, CLOUD);
+      g.strokeStyle = playerColor(players[hlIdx]).bg;
+      g.globalAlpha = fanAlpha(cloud.length); g.lineWidth = 1;
+      for (const s of cloud) {
+        const j = jitter(s);
+        g.beginPath();
+        g.moveTo(X(lastDone), Y(base(hlIdx)));
+        for (let k = 0; k <= lastW; k++) g.lineTo(X(rolled.weeks[k]), Y(rolled.paths[hlIdx][s * rolled.nWeeks + k] + j));
+        g.stroke();
+      }
+    }
+    // 2. The other players: real totals and the median path only, on top of the cloud.
+    for (const pi of order) {
+      if (pi === hlIdx) continue;
+      const color = playerColor(players[pi]).bg;
+      g.strokeStyle = color; g.fillStyle = color;
+      g.globalAlpha = 0.6; g.lineWidth = 2;
+      const mid = mids[pi];
+      if (mid) trace(pi, mid, start);
+      g.beginPath(); g.arc(X(lastDone), Y(base(pi)), 3, 0, Math.PI * 2); g.fill();
+    }
+    // 3. The highlighted player: the 10th and 90th percentile edges, then the median path.
+    if (hlIdx >= 0) {
+      const color = playerColor(players[hlIdx]).bg;
+      g.strokeStyle = color; g.fillStyle = color;
+      g.globalAlpha = 0.8; g.lineWidth = 1; g.setLineDash([4, 4]);
+      for (const q of [0.1, 0.9]) {
+        const edge = quantilePath(rolled, mask, hlIdx, q);
+        if (edge) trace(hlIdx, edge, lastDone);
+      }
+      g.setLineDash([]);
+      g.globalAlpha = 1; g.lineWidth = 3;
+      const mid = mids[hlIdx];
+      if (mid) trace(hlIdx, mid, start);
+      g.beginPath(); g.arc(X(lastDone), Y(base(hlIdx)), 4, 0, Math.PI * 2); g.fill();
     }
     g.globalAlpha = 1;
     // Keep the scale for the labels.

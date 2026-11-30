@@ -183,8 +183,35 @@ export function hasRemaining(m: SimModel): boolean {
   return m.weeks.length > 0 && m.games.length > 0;
 }
 
-/** Line opacity for a fan of n seasons. A canvas ignores a value above 1. */
-export function fanAlpha(on: boolean, n: number): number {
+/** Line opacity for a cloud of n seasons. A canvas ignores a value above 1. */
+export function fanAlpha(n: number): number {
   if (n <= 0) return 1;
-  return Math.min(1, (on ? 120 : 15) / n);
+  return Math.min(1, 60 / n);
+}
+
+/**
+ * The q quantile of player `pi`'s total at each remaining week, over the
+ * matching seasons. The rank is floor(q * n), with a maximum of n - 1.
+ * With no matching season, the result is null.
+ */
+export function quantilePath(r: Rolled, mask: Uint8Array, pi: number, q: number): number[] | null {
+  const out: number[] = [];
+  for (let w = 0; w < r.nWeeks; w++) {
+    const counts = new Map<number, number>();
+    let n = 0;
+    for (let s = 0; s < r.nSims; s++) {
+      if (!mask[s]) continue;
+      const v = r.paths[pi][s * r.nWeeks + w];
+      counts.set(v, (counts.get(v) ?? 0) + 1);
+      n++;
+    }
+    if (n === 0) return null;
+    const rank = Math.min(n - 1, Math.floor(q * n));
+    let seen = 0;
+    for (const v of [...counts.keys()].sort((a, b) => a - b)) {
+      seen += counts.get(v)!;
+      if (seen > rank) { out.push(v); break; }
+    }
+  }
+  return out;
 }
