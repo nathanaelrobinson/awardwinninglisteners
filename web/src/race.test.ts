@@ -9,14 +9,17 @@ import {
   chances,
   defaultHighlight,
   fanAlpha,
+  finalLabel,
   hasRemaining,
   likelyRecords,
   likelyRecord,
   matchMask,
   medianFinal,
+  quantilePath,
   recordLabel,
   sampleSeasons,
   teamRecords,
+  teamSeason,
   type TeamRecords,
   visibleChips,
 } from './race.ts';
@@ -236,11 +239,10 @@ test('hasRemaining is false after the last week is final', () => {
   assert.equal(hasRemaining(toy({ weeks: [], games: [] })), false);
 });
 
-test('fanAlpha stays inside 0 to 1 for a small sample', () => {
-  assert.equal(fanAlpha(true, 50), 1);
-  assert.ok(fanAlpha(false, 5) <= 1);
-  assert.equal(fanAlpha(true, 1200), 0.1);
-  assert.equal(fanAlpha(false, 0), 1);
+test('fanAlpha stays inside 0 to 1 and fades a large cloud', () => {
+  assert.equal(fanAlpha(30), 1);
+  assert.equal(fanAlpha(1500), 0.04);
+  assert.equal(fanAlpha(0), 1);
 });
 
 test('the roll cache keeps the default roll and the two newest others', async () => {
@@ -284,4 +286,35 @@ test('the roll cache drops the default roll of an older model', async () => {
   await old;
   await getRolled(toy({ computed_at: 502 }), DEFAULT_SIMS, DEFAULT_SEED);
   assert.notEqual(getRolled(toy({ computed_at: 501 }), DEFAULT_SIMS, DEFAULT_SEED), old);
+});
+
+test('quantilePath gives a quantile of each remaining week over matching seasons', () => {
+  // Two remaining weeks, four seasons.
+  const r = { nSims: 4, nWeeks: 2, paths: [Int16Array.of(1, 10, 2, 20, 3, 30, 4, 40)] } as unknown as Rolled;
+  const all = Uint8Array.of(1, 1, 1, 1);
+  assert.deepEqual(quantilePath(r, all, 0, 0.5), [3, 30]);
+  assert.deepEqual(quantilePath(r, all, 0, 0), [1, 10]);
+  assert.deepEqual(quantilePath(r, all, 0, 1), [4, 40]);
+  assert.deepEqual(quantilePath(r, Uint8Array.of(1, 1, 0, 0), 0, 0.9), [2, 20]);
+  assert.equal(quantilePath(r, Uint8Array.of(0, 0, 0, 0), 0, 0.5), null);
+});
+
+test('teamSeason counts wins, losses and ties before the start week', () => {
+  const m = toy({
+    week: 3, weeks: [3],
+    played: [
+      [1, 'BUF', 'NYJ', 1, 20, 10],
+      [2, 'NYJ', 'BUF', -1, 17, 17],
+      [3, 'BUF', 'NYJ', 0, 3, 7],          // current week: not before the start
+    ],
+    games: [[3, 'NYJ', 'BUF', null]],
+  });
+  const t = teamSeason(m);
+  assert.deepEqual([t.w[BUF], t.l[BUF], t.t[BUF]], [1, 0, 1]);
+  assert.deepEqual([t.w[NYJ], t.l[NYJ], t.t[NYJ]], [0, 1, 1]);
+});
+
+test('finalLabel adds the window record to the season so far', () => {
+  assert.equal(finalLabel(7, 4, 0, 4, 6), '11-6');
+  assert.equal(finalLabel(7, 3, 1, 2, 6), '9-7-1');
 });
