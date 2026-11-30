@@ -34,9 +34,8 @@ def _spread_from(o: GameOdds) -> float | None:
 def closing_spreads(store, season: int, weeks) -> list:
     """(home, away, spread, week) per game, from the last read logged for it.
 
-    For a finished week that is the true closing line, before kickoff — the
-    odds log's retention pass preserves that read specifically because it must
-    never be thinned away; this is the thing it was preserved for. For the
+    For a finished week that is the true closing line, before kickoff. The
+    odds log keeps every hourly read, so that last read is always there. For the
     week still in progress, "last read" instead means the most recent snapshot
     logged so far, which may be days ahead of that game's own kickoff and is
     not yet a settled closing line."""
