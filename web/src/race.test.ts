@@ -156,3 +156,35 @@ test('sampleSeasons returns at most k matching indices in order', () => {
 test('recordLabel gives wins and losses', () => {
   assert.equal(recordLabel(4, 6), '4-2');
 });
+
+test('getRolled returns one promise for one key', async () => {
+  const { getRolled } = await import('./rollCache.ts');
+  assert.equal(typeof (globalThis as { Worker?: unknown }).Worker, 'undefined');
+  const m = toy({ computed_at: 101 });
+  const p1 = getRolled(m, 10, 7);
+  const p2 = getRolled(m, 10, 7);
+  assert.equal(p1, p2);
+  const [r1, r2] = await Promise.all([p1, p2]);
+  assert.equal(r1.nSims, 10);
+  assert.equal(r1, r2);
+});
+
+test('loadSimModel does not keep a failed fetch', async () => {
+  const { loadSimModel } = await import('./rollCache.ts');
+  const real = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = (async () => {
+    calls++;
+    if (calls === 1) return new Response('', { status: 404 });
+    return new Response(JSON.stringify(toy({ computed_at: 202 })), { status: 200 });
+  }) as typeof fetch;
+  try {
+    await assert.rejects(loadSimModel());
+    const m = await loadSimModel();
+    assert.equal(m.computed_at, 202);
+    assert.equal(await loadSimModel(), m);
+    assert.equal(calls, 2);
+  } finally {
+    globalThis.fetch = real;
+  }
+});
