@@ -1,7 +1,7 @@
 import pytest
 
 from winspool.ratingsjob import (MIN_TEAM_COVERAGE, MAX_AGE_S, refresh_ratings,
-                                 stale)
+                                 stale, team_entries)
 from winspool.store import InMemoryStore
 from winspool.teams import TEAMS
 
@@ -58,7 +58,7 @@ def test_market_strength_is_available_in_week_one():
         return week1
 
     doc = default_sources(store, fetch_week=fetch_week)["market_strength"][1](2026, 1)
-    assert set(doc) == {"KC", "BUF", "DEN", "SEA"}
+    assert set(team_entries(doc)) == {"KC", "BUF", "DEN", "SEA"}
     assert doc["KC"] > doc["BUF"], "the home favourite is the stronger team"
 
 
@@ -153,6 +153,81 @@ def test_market_strength_fetches_and_stores_remaining_week_lines():
     with pytest.raises(RuntimeError, match="week 3"):
         default_sources(InMemoryStore({}), fetch_week=empty_week
                         )["market_strength"][1](2026, 3)
+
+
+def _slate(week, teams, spread=-3.0, now=None):
+    """Book lines that pair `teams` off in order: one game per two teams."""
+    from winspool.gameodds import GameOdds
+    stamp = float(week) if now is None else now
+    return [GameOdds(source="book", home=teams[i], away=teams[i + 1],
+                     fetched_at=stamp, spread=spread)
+            for i in range(0, len(teams) - 1, 2)]
+
+
+def test_market_strength_uses_the_posted_weeks_when_later_weeks_have_no_lines():
+    """Books post about one week ahead. Weeks 14-18 with no lines must not
+    fail the source every day; the posted weeks still give an answer."""
+    from winspool.ratingsjob import default_sources
+
+    store = InMemoryStore({})
+    calls = []
+
+    def fetch_week(season, week):
+        calls.append(week)
+        return _slate(week, list(TEAMS)) if week == 13 else []
+
+    doc = default_sources(store, fetch_week=fetch_week)["market_strength"][1](2026, 13)
+    assert calls == [13, 14, 15, 16, 17, 18]
+    assert len(team_entries(doc)) == len(TEAMS)
+    assert doc["__meta__"]["posted_weeks"] == [13]
+    assert doc["__meta__"]["unposted_weeks"] == [14, 15, 16, 17, 18]
+    # an empty read is not stored as a book snapshot for a later week
+    assert store.odds_for_week(2026, 14) == []
+
+
+def test_market_strength_ignores_old_look_ahead_rows_for_unposted_weeks():
+    """Look-ahead rows from weeks ago sit in the log for weeks 14-18. When the
+    book posts nothing for those weeks today, the old rows must not vote."""
+    from winspool.oddslog import snapshot
+    from winspool.ratingsjob import default_sources
+
+    teams = list(TEAMS)
+    fresh = InMemoryStore({})
+    stale_log = InMemoryStore({})
+    # an old, extreme line for week 15: the first team is a 20-point favourite
+    stale_log.add_odds(snapshot("book", 2026, 15,
+                                _slate(15, teams, spread=-20.0, now=1.0), now=1.0))
+
+    def fetch_week(season, week):
+        return _slate(week, teams) if week == 13 else []
+
+    want = default_sources(fresh, fetch_week=fetch_week)["market_strength"][1](2026, 13)
+    got = default_sources(stale_log, fetch_week=fetch_week)["market_strength"][1](2026, 13)
+    assert team_entries(got) == pytest.approx(team_entries(want))
+
+
+def test_market_strength_fills_bye_teams_from_the_last_finished_week():
+    """A week with byes covers fewer than 32 teams, which the coverage check
+    refuses. The newest finished week's closing lines fill in those teams."""
+    from winspool.oddslog import snapshot
+    from winspool.ratingsjob import default_sources
+
+    teams = list(TEAMS)
+    store = InMemoryStore({})
+    store.add_odds(snapshot("book", 2026, 12, _slate(12, teams), now=12.0))
+    store.add_odds(snapshot("book", 2026, 11, _slate(11, teams), now=11.0))
+
+    def fetch_week(season, week):
+        return _slate(week, teams[:28]) if week == 13 else []
+
+    doc = default_sources(store, fetch_week=fetch_week)["market_strength"][1](2026, 13)
+    assert len(team_entries(doc)) == len(TEAMS)
+    assert doc["__meta__"]["posted_weeks"] == [13]
+    assert doc["__meta__"]["backfill_weeks"] == [12]
+
+    out = refresh_ratings(store, season=2026, week=13, now=99.0, sources={
+        "market_strength": default_sources(store, fetch_week=fetch_week)["market_strength"]})
+    assert out["errors"] == {} and out["written"] == {"market_strength": len(TEAMS)}
 
 
 def test_a_partially_parsed_source_is_refused_rather_than_stored():

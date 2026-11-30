@@ -9,12 +9,13 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { playerColor } from '../colors';
 import {
   chances, defaultHighlight, fanAlpha, hasRemaining, likelyRecords, matchMask, medianFinal,
-  recordLabel, sampleSeasons, teamRecords, visibleChips, type RecordSet,
+  finalLabel, quantilePath, sampleSeasons, teamRecords, teamSeason, visibleChips, type RecordSet,
 } from '../race';
 import { DEFAULT_SEED, DEFAULT_SIMS, getRolled, loadSimModel } from '../rollCache';
 import { playedHistory, type Rolled, type SimModel } from '../sim';
 
 const SAMPLE = 5000;
+const CLOUD = 1500;            // seasons drawn for the highlighted player
 const MIN_SEASONS = 1000;
 const LANE = 76;               // right-side space for the end labels
 const PAD = { l: 34, r: LANE, t: 10, b: 34 };
@@ -82,6 +83,7 @@ export default function RaceCard({ me, serverPwin, currentWins }: Props) {
   const sim = useMemo(() => (rolled && mask ? chances(rolled.winner, mask, rolled.nPlayers) : null),
     [rolled, mask]);
   const history = useMemo(() => (model ? playedHistory(model) : null), [model]);
+  const season = useMemo(() => (model ? teamSeason(model) : null), [model]);
 
   const players = useMemo(() => model?.players ?? [], [model]);
   const lastDone = model && model.weeks.length > 0 ? model.weeks[0] - 1 : 0;
@@ -135,12 +137,13 @@ export default function RaceCard({ me, serverPwin, currentWins }: Props) {
     const X = (w: number) => PAD.l + ((w - start) / span) * (width - PAD.l - PAD.r);
     const Y = (v: number) => PAD.t + (1 - (v - lo) / Math.max(1, hi - lo)) * (H - PAD.t - PAD.b);
 
-    // Grid and axes.
-    g.strokeStyle = '#e6e8ec'; g.fillStyle = '#626c80'; g.lineWidth = 1;
+    // Axes with short ticks. No grid lines cross the plot.
+    g.strokeStyle = '#c9ced6'; g.fillStyle = '#626c80'; g.lineWidth = 1;
+    g.beginPath(); g.moveTo(PAD.l, PAD.t); g.lineTo(PAD.l, H - PAD.b); g.lineTo(width - PAD.r, H - PAD.b); g.stroke();
     g.font = '10px system-ui, sans-serif'; g.textAlign = 'right'; g.textBaseline = 'middle';
     const step = hi - lo > 40 ? 10 : 5;
     for (let v = lo; v <= hi; v += step) {
-      g.beginPath(); g.moveTo(PAD.l, Y(v)); g.lineTo(width - PAD.r, Y(v)); g.stroke();
+      g.beginPath(); g.moveTo(PAD.l - 4, Y(v)); g.lineTo(PAD.l, Y(v)); g.stroke();
       g.fillText(String(v), PAD.l - 6, Y(v));
     }
     g.textAlign = 'center'; g.textBaseline = 'top';
@@ -156,31 +159,58 @@ export default function RaceCard({ me, serverPwin, currentWins }: Props) {
     const hlIdx = players.indexOf(hl);
     if (hlIdx >= 0) order.push(hlIdx);
 
-    for (const pi of order) {
-      const on = pi === hlIdx;
-      const color = playerColor(players[pi]).bg;
-      // Simulated seasons.
-      g.strokeStyle = color; g.lineWidth = 1;
-      // A faded player stays visible as context. The highlighted player is clear on top.
-      g.globalAlpha = fanAlpha(on, sample.length);
-      const base = history.totals[pi]?.[history.weeks.length - 1] ?? 0;
-      for (const s of sample) {
-        const j = jitter(s);
-        g.beginPath();
-        g.moveTo(X(lastDone), Y(base));
-        for (let k = 0; k <= lastW; k++) g.lineTo(X(rolled.weeks[k]), Y(rolled.paths[pi][s * rolled.nWeeks + k] + j));
-        g.stroke();
-      }
-      // Real totals.
-      g.globalAlpha = on ? 1 : 0.35; g.lineWidth = on ? 3 : 2;
+    // Line from the start week to the latest completed week, then a line along `ys` for the remaining weeks.
+    const trace = (pi: number, ys: number[], from: number) => {
       g.beginPath();
-      for (let w = start; w <= lastDone; w++) {
+      for (let w = from; w <= lastDone; w++) {
         const i = history.weeks.indexOf(w);
         const v = i >= 0 ? history.totals[pi][i] : 0;
-        if (w === start) g.moveTo(X(w), Y(v)); else g.lineTo(X(w), Y(v));
+        if (w === from) g.moveTo(X(w), Y(v)); else g.lineTo(X(w), Y(v));
       }
+      for (let k = 0; k <= lastW; k++) g.lineTo(X(rolled.weeks[k]), Y(ys[k]));
       g.stroke();
-      g.beginPath(); g.arc(X(lastDone), Y(base), on ? 4 : 3, 0, Math.PI * 2); g.fillStyle = color; g.fill();
+    };
+
+    const base = (pi: number) => history.totals[pi]?.[history.weeks.length - 1] ?? 0;
+    const mids = players.map((_, pi) => quantilePath(rolled, mask, pi, 0.5));
+
+    // 1. The highlighted player's cloud of seasons shows the range of outcomes.
+    if (hlIdx >= 0) {
+      const cloud = sampleSeasons(mask, CLOUD);
+      g.strokeStyle = playerColor(players[hlIdx]).bg;
+      g.globalAlpha = fanAlpha(cloud.length); g.lineWidth = 1;
+      for (const s of cloud) {
+        const j = jitter(s);
+        g.beginPath();
+        g.moveTo(X(lastDone), Y(base(hlIdx)));
+        for (let k = 0; k <= lastW; k++) g.lineTo(X(rolled.weeks[k]), Y(rolled.paths[hlIdx][s * rolled.nWeeks + k] + j));
+        g.stroke();
+      }
+    }
+    // 2. The other players: real totals and the median path only, on top of the cloud.
+    for (const pi of order) {
+      if (pi === hlIdx) continue;
+      const color = playerColor(players[pi]).bg;
+      g.strokeStyle = color; g.fillStyle = color;
+      g.globalAlpha = 0.6; g.lineWidth = 2;
+      const mid = mids[pi];
+      if (mid) trace(pi, mid, start);
+      g.beginPath(); g.arc(X(lastDone), Y(base(pi)), 3, 0, Math.PI * 2); g.fill();
+    }
+    // 3. The highlighted player: the 10th and 90th percentile edges, then the median path.
+    if (hlIdx >= 0) {
+      const color = playerColor(players[hlIdx]).bg;
+      g.strokeStyle = color; g.fillStyle = color;
+      g.globalAlpha = 0.8; g.lineWidth = 1; g.setLineDash([4, 4]);
+      for (const q of [0.1, 0.9]) {
+        const edge = quantilePath(rolled, mask, hlIdx, q);
+        if (edge) trace(hlIdx, edge, lastDone);
+      }
+      g.setLineDash([]);
+      g.globalAlpha = 1; g.lineWidth = 3;
+      const mid = mids[hlIdx];
+      if (mid) trace(hlIdx, mid, start);
+      g.beginPath(); g.arc(X(lastDone), Y(base(hlIdx)), 4, 0, Math.PI * 2); g.fill();
     }
     g.globalAlpha = 1;
     // Keep the scale for the labels.
@@ -189,7 +219,7 @@ export default function RaceCard({ me, serverPwin, currentWins }: Props) {
   }, [rolled, mask, history, model, width, H, start, hl, players, lastDone]);
 
 
-  if (!model || !rolled || !tr || !mask || !sim || !likely || players.length === 0) return null;
+  if (!model || !rolled || !tr || !mask || !sim || !likely || !season || players.length === 0) return null;
 
   const scale = labelScale.current;
   const labelYs = scale
@@ -211,7 +241,7 @@ export default function RaceCard({ me, serverPwin, currentWins }: Props) {
   return (
     <div className="card race-card">
       <div className="card-head">
-        <span className="eyebrow">Race</span>
+        <span className="eyebrow">Estimated final scores</span>
         <div className="race-controls">
           {filtered && (
             <span className="race-count">
@@ -251,6 +281,7 @@ export default function RaceCard({ me, serverPwin, currentWins }: Props) {
       </div>
 
       <div className="race-table">
+        <div className="race-head">Predicted final record</div>
         {rows.map(({ p, pi, chance }) => {
           const color = playerColor(p).bg;
           // A player who finishes first in no matching season is out.
@@ -277,7 +308,7 @@ export default function RaceCard({ me, serverPwin, currentWins }: Props) {
                               if (fixed === undefined) setRecord(t, shown);
                               else setPicker(picker === t ? null : t);
                             }}>
-                      {model.teams[t]} {recordLabel(shown, tr.games[t])}
+                      {model.teams[t]} {finalLabel(season.w[t], season.l[t], season.t[t], shown, tr.games[t])}
                     </button>
                   );
                 })}
@@ -289,7 +320,7 @@ export default function RaceCard({ me, serverPwin, currentWins }: Props) {
                     <button key={w} type="button"
                             className={set.get(picker) === w ? 'on' : ''}
                             onClick={() => setRecord(picker, w)}>
-                      {recordLabel(w, tr.games[picker])}
+                      {finalLabel(season.w[picker], season.l[picker], season.t[picker], w, tr.games[picker])}
                     </button>
                   ))}
                 </div>

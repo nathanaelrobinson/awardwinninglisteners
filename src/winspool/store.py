@@ -175,8 +175,8 @@ class InMemoryStore:
         return row["id"]
 
     def put_odds(self, snapshot: dict) -> None:
-        # Matches SqliteStore's INSERT OR REPLACE: an id-less row later makes
-        # thin_week/delete_odds raise, and a re-import must replace, not double.
+        # Match the INSERT OR REPLACE of SqliteStore. A row without an id
+        # makes delete_odds raise. A re-import must replace a row, not copy it.
         row = {**snapshot, "id": snapshot.get("id") or uuid.uuid4().hex}
         with self._lock:
             self._odds = [r for r in self._odds if r.get("id") != row["id"]]
