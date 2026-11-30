@@ -56,7 +56,11 @@ Nate picked C. For the chart, Nate picked one race chart with all players togeth
 - When the draft status is `done`, the card appears.
 - It uses the same model and rolled seasons as Simulations. If a member opens both tabs in one session, share the rolled result so the worker does not roll twice. This is my call. The builder can share it in a simpler way.
 - The rest of Standings does not change.
-- Roll the seasons in the worker when Standings opens. Show the card when the roll is done. The rest of Standings must not wait for it. The builder picks the number of seasons. It must stay fast on a phone. This is my call.
+- Fetch the sim-model one time for each page load. Do not poll it. Roll the seasons in the worker when Standings opens, and show the card when the roll is done. The rest of Standings must not wait for the roll. This is my call.
+- Keep the rolled seasons in one cache above both Standings and Simulations (in `App.tsx` or at module level), with `model.computed_at` as the key. Then a member who opens both tabs rolls one time. This is my call.
+- Roll the same count as Simulations. If that is too slow on a phone, roll fewer seasons on small screens. The builder measures and decides.
+- The card ignores the Standings "Score lens" select. The card always uses the sim-model. When no record is set, its chances come from the default view of `/api/league/live`. This is my call.
+- The "current wins" in the paths table come from the Standings data (`/api/standings`), which includes commissioner overrides. Thus the table agrees with the cards above it. This is my call.
 - The Standings table keeps the server's P(win). When no record is set, the paths table shows the same server value, so the page shows one number for each player. When a record is set, the paths table shows the chance from the matching seasons. This is my call.
 
 ### Race chart
