@@ -123,3 +123,20 @@ export function sampleSeasons(mask: Uint8Array, k: number): number[] {
 export function recordLabel(wins: number, games: number): string {
   return `${wins}-${games - wins}`;
 }
+
+/**
+ * The player to highlight first. If `me` is a player, it is `me`. Otherwise it
+ * is the player with the highest server P(win), or the first player.
+ */
+export function defaultHighlight(players: string[], me: string | null,
+                                 serverPwin: Record<string, number>): string {
+  if (me && players.includes(me)) return me;
+  let best = players[0];
+  for (const p of players) if ((serverPwin[p] ?? -1) > (serverPwin[best] ?? -1)) best = p;
+  return best;
+}
+
+/** Show a chip when it has a likely record or when the member set it. */
+export function visibleChips(likely: number | null, isSet: boolean): boolean {
+  return likely !== null || isSet;
+}

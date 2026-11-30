@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import { rollAll, type Rolled, type SimModel } from './sim.ts';
 import {
   chances,
+  defaultHighlight,
   likelyRecord,
   matchMask,
   medianFinal,
@@ -14,6 +15,7 @@ import {
   sampleSeasons,
   teamRecords,
   type TeamRecords,
+  visibleChips,
 } from './race.ts';
 
 function toy(over: Partial<SimModel> = {}): SimModel {
@@ -187,4 +189,21 @@ test('loadSimModel does not keep a failed fetch', async () => {
   } finally {
     globalThis.fetch = real;
   }
+});
+
+test('defaultHighlight picks the signed-in player', () => {
+  assert.equal(defaultHighlight(['Nate', 'Evan'], 'Evan', { Nate: 0.8, Evan: 0.2 }), 'Evan');
+});
+
+test('defaultHighlight falls back to the highest P(win) for a visitor or a non-player', () => {
+  const pw = { Nate: 0.2, Evan: 0.7, Eric: 0.1 };
+  assert.equal(defaultHighlight(['Nate', 'Evan', 'Eric'], null, pw), 'Evan');
+  assert.equal(defaultHighlight(['Nate', 'Evan', 'Eric'], 'Commish', pw), 'Evan');
+  assert.equal(defaultHighlight(['Nate', 'Evan'], null, {}), 'Nate');
+});
+
+test('visibleChips keeps a set chip for a player who is out', () => {
+  assert.equal(visibleChips(null, true), true);
+  assert.equal(visibleChips(null, false), false);
+  assert.equal(visibleChips(3, false), true);
 });
